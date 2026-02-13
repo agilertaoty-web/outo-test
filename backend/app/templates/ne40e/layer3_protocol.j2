@@ -1,0 +1,127 @@
+#==============================================================================
+# Layer 3 - 协议配置 (ISIS / BGP / MPLS)
+#==============================================================================
+#
+{% if isis %}
+#---- ISIS配置 ----
+#
+isis {{ isis.process_id }}
+ is-level {{ isis.level }}
+ cost-style {{ isis.cost_style }}
+ network-entity {{ isis_net }}
+{% if isis.bfd_enable %}
+ bfd all-interfaces enable
+ bfd all-interfaces min-tx-interval 100 min-rx-interval 100 detect-multiplier 3
+{% endif %}
+{% if isis.auth_mode == "md5" and isis.auth_password %}
+ area-authentication-mode md5 cipher {{ isis.auth_password }}
+ domain-authentication-mode md5 cipher {{ isis.auth_password }}
+{% endif %}
+ timer lsp-generation 2 100 5000
+ timer spf 50 200 5000
+ flash-flood level-2 6
+#
+{% endif %}
+{% if mpls %}
+#---- MPLS配置 ----
+#
+mpls lsr-id {{ router_id }}
+mpls
+{% if mpls.ldp_enable %}
+mpls ldp
+{% endif %}
+#
+{% if mpls.sr_enable %}
+#---- Segment Routing配置 ----
+#
+segment-routing
+ global-block {{ mpls.sr_global_block_start }} {{ mpls.sr_global_block_end }}
+#
+{% if isis %}
+isis {{ isis.process_id }}
+ segment-routing mpls
+{% if mpls.sr_prefix_sid > 0 %}
+ #
+ interface LoopBack0
+  prefix-sid absolute {{ mpls.sr_prefix_sid }}
+{% endif %}
+#
+{% endif %}
+{% endif %}
+{% if mpls.te_enable %}
+#---- MPLS TE配置 ----
+#
+mpls te
+ mpls te cspf
+#
+{% endif %}
+#
+{% if mpls.ldp_enable %}
+#---- LDP接口使能 ----
+#
+{% for trunk in eth_trunks %}
+{% if trunk.ip_address %}
+interface Eth-Trunk{{ trunk.trunk_id }}
+ mpls
+ mpls ldp
+#
+{% endif %}
+{% endfor %}
+{% for lo in loopbacks %}
+{% if lo.loopback_id == 0 %}
+interface LoopBack0
+ mpls
+ mpls ldp
+#
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endif %}
+{% if bgp %}
+#---- BGP配置 ----
+#
+bgp {{ bgp.local_as }}
+ router-id {{ bgp_router_id }}
+{% if bgp.graceful_restart %}
+ graceful-restart
+ graceful-restart timer restart 120
+ graceful-restart timer wait-for-rib 600
+{% endif %}
+{% for neighbor in bgp.neighbors %}
+ #
+ peer {{ neighbor.neighbor_ip }} as-number {{ neighbor.remote_as }}
+{% if neighbor.description %}
+ peer {{ neighbor.neighbor_ip }} description {{ neighbor.description }}
+{% endif %}
+ peer {{ neighbor.neighbor_ip }} connect-interface {{ neighbor.source_interface }}
+{% if neighbor.bfd_enable %}
+ peer {{ neighbor.neighbor_ip }} bfd min-tx-interval 1000 min-rx-interval 1000 detect-multiplier 3
+{% endif %}
+{% if neighbor.password %}
+ peer {{ neighbor.neighbor_ip }} password cipher {{ neighbor.password }}
+{% endif %}
+{% endfor %}
+{% for neighbor in bgp.neighbors %}
+{% for af in neighbor.address_families %}
+ #
+{% if af == "ipv4-unicast" %}
+ ipv4-family unicast
+  peer {{ neighbor.neighbor_ip }} enable
+  peer {{ neighbor.neighbor_ip }} next-hop-local
+{% elif af == "vpnv4" %}
+ ipv4-family vpnv4
+  peer {{ neighbor.neighbor_ip }} enable
+  peer {{ neighbor.neighbor_ip }} next-hop-local
+{% elif af == "vpnv6" %}
+ ipv6-family vpnv6
+  peer {{ neighbor.neighbor_ip }} enable
+  peer {{ neighbor.neighbor_ip }} next-hop-local
+{% elif af == "evpn" %}
+ l2vpn-family evpn
+  peer {{ neighbor.neighbor_ip }} enable
+  peer {{ neighbor.neighbor_ip }} next-hop-local
+{% endif %}
+{% endfor %}
+{% endfor %}
+#
+{% endif %}

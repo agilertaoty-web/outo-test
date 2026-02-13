@@ -1,0 +1,79 @@
+#==============================================================================
+# Layer 1 - 基础管理配置
+# 设备: {{ basic.device_model }} | 主机名: {{ basic.hostname }}
+#==============================================================================
+#
+sysname {{ basic.hostname }}
+#
+undo info-center enable
+info-center source default channel 2 log level warning
+info-center loghost {{ basic.ntp_server1 }}
+#
+clock timezone BJ add 08:00:00
+#
+{% if basic.dns_server %}
+dns resolve
+dns server {{ basic.dns_server }}
+{% if basic.domain_name %}
+dns domain {{ basic.domain_name }}
+{% endif %}
+{% endif %}
+#
+{% if basic.ntp_server1 %}
+ntp-service unicast-server {{ basic.ntp_server1 }}
+{% endif %}
+{% if basic.ntp_server2 %}
+ntp-service unicast-server {{ basic.ntp_server2 }}
+{% endif %}
+#
+{% if basic.snmp_community %}
+snmp-agent community read cipher {{ basic.snmp_community }}
+snmp-agent sys-info version v2c v3
+{% if basic.snmp_trap_host %}
+snmp-agent target-host trap address udp-domain {{ basic.snmp_trap_host }} params securityname {{ basic.snmp_community }}
+{% endif %}
+{% endif %}
+#
+#---- AAA配置 ----
+#
+aaa
+ local-user {{ basic.local_user }} password irreversible-cipher {{ basic.local_password }}
+ local-user {{ basic.local_user }} privilege level 15
+ local-user {{ basic.local_user }} service-type terminal ssh
+{% if basic.tacacs_server1 %}
+ authentication-scheme tacacs_auth
+  authentication-mode radius local
+ #
+ accounting-scheme tacacs_acct
+  accounting-mode radius
+ #
+{% endif %}
+#
+{% if basic.tacacs_server1 %}
+hwtacacs-server template tacacs_template
+ hwtacacs-server authentication {{ basic.tacacs_server1 }}
+{% if basic.tacacs_server2 %}
+ hwtacacs-server authentication {{ basic.tacacs_server2 }} secondary
+{% endif %}
+{% if basic.tacacs_key %}
+ hwtacacs-server shared-key cipher {{ basic.tacacs_key }}
+{% endif %}
+#
+{% endif %}
+#
+#---- 远程登录配置 ----
+#
+stelnet server enable
+ssh server permit interface all
+ssh authentication-type default password
+#
+user-interface vty 0 4
+ authentication-mode aaa
+ user privilege level 15
+ idle-timeout 30 0
+ protocol inbound ssh
+#
+user-interface console 0
+ authentication-mode aaa
+ idle-timeout 0 0
+#

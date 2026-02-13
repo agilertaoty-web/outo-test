@@ -1,0 +1,91 @@
+#==============================================================================
+# 链路扩容配置
+#==============================================================================
+#
+{% for item in link_expand.items %}
+{% if item.expand_type == "new_link" %}
+#---- 新增链路: {{ item.local_interface }} -> {{ item.remote_hostname }} {{ item.remote_interface }} ----
+#
+interface {{ item.local_interface }}
+{% if item.description %}
+ description {{ item.description }}
+{% elif item.remote_hostname %}
+ description To_{{ item.remote_hostname }}_{{ item.remote_interface }}
+{% endif %}
+ undo shutdown
+{% if item.local_ip %}
+ ip address {{ item.local_ip }} {{ item.local_mask | to_dotted }}
+{% endif %}
+{% if item.isis_enable and isis %}
+ isis enable {{ isis.process_id }}
+ isis circuit-type {{ isis.level }}
+{% if item.isis_cost > 0 %}
+ isis cost {{ item.isis_cost }}
+{% endif %}
+{% endif %}
+{% if item.mpls_enable %}
+ mpls
+{% if item.ldp_enable %}
+ mpls ldp
+{% endif %}
+{% endif %}
+{% if item.bfd_enable %}
+ bfd min-tx-interval {{ item.bfd_min_tx }} min-rx-interval {{ item.bfd_min_rx }} detect-multiplier {{ item.bfd_multiplier }}
+{% endif %}
+#
+{% elif item.expand_type == "trunk_member_add" and item.trunk_id is not none %}
+#---- Eth-Trunk{{ item.trunk_id }} 新增成员口 ----
+#
+{% for member in item.new_member_interfaces %}
+interface {{ member }}
+{% if item.remote_hostname %}
+ description To_{{ item.remote_hostname }}_Eth-Trunk{{ item.trunk_id }}_Member
+{% endif %}
+ eth-trunk {{ item.trunk_id }}
+ undo shutdown
+#
+{% endfor %}
+{% elif item.expand_type == "bandwidth_upgrade" %}
+#---- 带宽升级: {{ item.local_interface }} {{ item.old_bandwidth }} -> {{ item.new_bandwidth }} ----
+#
+# >>> 操作步骤（需现场执行）<<<
+# 1. 确认业务已切换至冗余链路
+# 2. 拔出旧板卡/光模块
+# 3. 插入新板卡/光模块
+# 4. 执行以下配置:
+#
+interface {{ item.local_interface }}
+{% if item.description %}
+ description {{ item.description }}
+{% elif item.remote_hostname %}
+ description To_{{ item.remote_hostname }}_{{ item.new_bandwidth }}
+{% endif %}
+ undo shutdown
+{% if item.local_ip %}
+ ip address {{ item.local_ip }} {{ item.local_mask | to_dotted }}
+{% endif %}
+{% if item.isis_enable and isis %}
+ isis enable {{ isis.process_id }}
+ isis circuit-type {{ isis.level }}
+{% if item.isis_cost > 0 %}
+ isis cost {{ item.isis_cost }}
+{% endif %}
+{% endif %}
+{% if item.mpls_enable %}
+ mpls
+{% if item.ldp_enable %}
+ mpls ldp
+{% endif %}
+{% endif %}
+{% if item.bfd_enable %}
+ bfd min-tx-interval {{ item.bfd_min_tx }} min-rx-interval {{ item.bfd_min_rx }} detect-multiplier {{ item.bfd_multiplier }}
+{% endif %}
+#
+# >>> 验证命令 <<<
+# display interface {{ item.local_interface }}
+# display isis peer
+# display bgp peer
+# display mpls ldp session
+#
+{% endif %}
+{% endfor %}

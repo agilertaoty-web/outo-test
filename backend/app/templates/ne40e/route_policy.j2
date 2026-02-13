@@ -1,0 +1,50 @@
+#==============================================================================
+# 路由策略配置 (Route-Policy / IP-Prefix / Community)
+#==============================================================================
+#
+{% if route_policy.ip_prefix_lists %}
+#---- IP前缀列表 ----
+#
+{% for pfx in route_policy.ip_prefix_lists %}
+{% set parts = pfx.network.split('/') %}
+ip ip-prefix {{ pfx.name }} index {{ pfx.index }} {{ pfx.mode }} {{ parts[0] }} {{ parts[1] }}{% if pfx.greater_equal > 0 %} greater-equal {{ pfx.greater_equal }}{% endif %}{% if pfx.less_equal > 0 %} less-equal {{ pfx.less_equal }}{% endif %}
+
+{% endfor %}
+#
+{% endif %}
+{% if route_policy.community_filters %}
+#---- Community过滤器 ----
+#
+{% for cf in route_policy.community_filters %}
+ip community-filter basic {{ cf.name }} index {{ cf.index }} {{ cf.mode }} {{ cf.community }}
+{% endfor %}
+#
+{% endif %}
+{% if route_policy.route_policies %}
+#---- Route-Policy ----
+#
+{% for rp in route_policy.route_policies %}
+route-policy {{ rp.name }} {{ rp.mode }} node {{ rp.node }}
+{% if rp.match_type == "ip-prefix" and rp.match_value %}
+ if-match ip-prefix {{ rp.match_value }}
+{% elif rp.match_type == "community" and rp.match_value %}
+ if-match community-filter {{ rp.match_value }}
+{% elif rp.match_type == "tag" and rp.match_value %}
+ if-match tag {{ rp.match_value }}
+{% elif rp.match_type == "as-path" and rp.match_value %}
+ if-match as-path-filter {{ rp.match_value }}
+{% endif %}
+{% if rp.apply_action == "local-preference" and rp.apply_value %}
+ apply local-preference {{ rp.apply_value }}
+{% elif rp.apply_action == "community" and rp.apply_value %}
+ apply community {{ rp.apply_value }}
+{% elif rp.apply_action == "med" and rp.apply_value %}
+ apply cost {{ rp.apply_value }}
+{% elif rp.apply_action == "prepend" and rp.apply_value %}
+ apply as-path {{ rp.apply_value }} additive
+{% elif rp.apply_action == "next-hop" and rp.apply_value %}
+ apply ip-address next-hop {{ rp.apply_value }}
+{% endif %}
+#
+{% endfor %}
+{% endif %}

@@ -1,0 +1,107 @@
+#==============================================================================
+# 巡检脚本 - {{ basic.hostname }} ({{ basic.device_model }})
+# 生成时间: 请在执行时记录
+#==============================================================================
+#
+{% if inspection.check_basic %}
+#---- 1. 基础信息 ----
+display version
+display device
+display elabel brief
+display clock
+display current-configuration | include sysname
+#
+{% endif %}
+{% if inspection.check_resource %}
+#---- 2. 资源状态 (CPU/内存/温度) ----
+display cpu-usage
+display memory-usage
+display temperature all
+display fan
+display power
+display device pic-status
+#
+{% endif %}
+{% if inspection.check_alarm %}
+#---- 3. 告警信息 ----
+display alarm active
+display alarm history
+#
+{% endif %}
+{% if inspection.check_interface %}
+#---- 4. 接口状态 ----
+display interface brief
+display interface description
+display ip interface brief
+{% for trunk in eth_trunks %}
+display eth-trunk {{ trunk.trunk_id }}
+{% endfor %}
+display interface brief | include *down
+#
+{% endif %}
+{% if inspection.check_isis and isis %}
+#---- 5. ISIS协议状态 ----
+display isis peer
+display isis interface
+display isis route
+display isis lsdb
+display isis error
+#
+{% endif %}
+{% if inspection.check_bgp and bgp %}
+#---- 6. BGP协议状态 ----
+display bgp peer
+display bgp peer verbose
+{% for neighbor in bgp.neighbors %}
+{% for af in neighbor.address_families %}
+{% if af == "vpnv4" %}
+display bgp vpnv4 all peer
+{% elif af == "vpnv6" %}
+display bgp vpnv6 all peer
+{% elif af == "evpn" %}
+display bgp evpn peer
+{% endif %}
+{% endfor %}
+{% endfor %}
+display bgp routing-table statistics
+#
+{% endif %}
+{% if inspection.check_mpls and mpls %}
+#---- 7. MPLS状态 ----
+display mpls lsp
+display mpls ldp session
+display mpls ldp peer
+display mpls ldp interface
+{% if mpls.sr_enable %}
+display segment-routing
+display isis segment-routing adjacency
+{% endif %}
+{% if mpls.te_enable %}
+display mpls te tunnel-interface
+{% endif %}
+#
+{% endif %}
+{% if inspection.check_vpn and vpn_instances %}
+#---- 8. VPN实例状态 ----
+display ip vpn-instance
+{% for vpn in vpn_instances %}
+display ip vpn-instance {{ vpn.vpn_name }} verbose
+display ip routing-table vpn-instance {{ vpn.vpn_name }}
+display bgp vpnv4 vpn-instance {{ vpn.vpn_name }} routing-table
+{% endfor %}
+#
+{% endif %}
+{% if inspection.check_qos %}
+#---- 9. QoS统计 ----
+display traffic policy applied-record
+display traffic-policy statistics interface all
+#
+{% endif %}
+{% if inspection.check_log %}
+#---- 10. 日志 ----
+display logbuffer size 50
+#
+{% endif %}
+#==============================================================================
+# 巡检结束
+#==============================================================================

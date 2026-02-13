@@ -1,0 +1,164 @@
+#==============================================================================
+# QoS 策略配置
+# 策略名称: {{ qos.policy_name }}
+#==============================================================================
+#
+{% if qos.template == "province_backbone" %}
+#---- 省干骨干网标准QoS模板 ----
+#
+traffic classifier TC_EF operator or
+ if-match dscp ef
+traffic classifier TC_AF1 operator or
+ if-match dscp af11
+ if-match dscp af12
+ if-match dscp af13
+traffic classifier TC_AF2 operator or
+ if-match dscp af21
+ if-match dscp af22
+ if-match dscp af23
+traffic classifier TC_AF3 operator or
+ if-match dscp af31
+ if-match dscp af32
+ if-match dscp af33
+traffic classifier TC_AF4 operator or
+ if-match dscp af41
+ if-match dscp af42
+ if-match dscp af43
+traffic classifier TC_CS6 operator or
+ if-match dscp cs6
+traffic classifier TC_CS7 operator or
+ if-match dscp cs7
+traffic classifier TC_BE operator or
+ if-match dscp default
+#
+traffic behavior TB_EF
+ queue pq
+traffic behavior TB_AF1
+ queue wfq weight 20
+ statistic enable
+traffic behavior TB_AF2
+ queue wfq weight 15
+ statistic enable
+traffic behavior TB_AF3
+ queue wfq weight 10
+ statistic enable
+traffic behavior TB_AF4
+ queue wfq weight 10
+ statistic enable
+traffic behavior TB_CS6
+ queue pq
+traffic behavior TB_CS7
+ queue pq
+traffic behavior TB_BE
+ queue wfq weight 5
+ statistic enable
+#
+traffic policy {{ qos.policy_name }}
+ classifier TC_CS7 behavior TB_CS7
+ classifier TC_CS6 behavior TB_CS6
+ classifier TC_EF behavior TB_EF
+ classifier TC_AF1 behavior TB_AF1
+ classifier TC_AF2 behavior TB_AF2
+ classifier TC_AF3 behavior TB_AF3
+ classifier TC_AF4 behavior TB_AF4
+ classifier TC_BE behavior TB_BE
+#
+{% elif qos.template == "metro" %}
+#---- 城域网标准QoS模板 ----
+#
+traffic classifier TC_EF operator or
+ if-match dscp ef
+traffic classifier TC_AF operator or
+ if-match dscp af11
+ if-match dscp af21
+ if-match dscp af31
+ if-match dscp af41
+traffic classifier TC_BE operator or
+ if-match dscp default
+#
+traffic behavior TB_EF
+ queue pq
+ statistic enable
+traffic behavior TB_AF
+ queue wfq weight 30
+ statistic enable
+traffic behavior TB_BE
+ queue wfq weight 10
+ statistic enable
+#
+traffic policy {{ qos.policy_name }}
+ classifier TC_EF behavior TB_EF
+ classifier TC_AF behavior TB_AF
+ classifier TC_BE behavior TB_BE
+#
+{% else %}
+#---- 自定义QoS策略 ----
+#
+{% for cls in qos.classes %}
+traffic classifier TC_{{ cls.class_name }} operator or
+{% if cls.match_dscp %}
+ if-match dscp {{ cls.match_dscp }}
+{% endif %}
+{% if cls.match_vlan_8021p >= 0 %}
+ if-match vlan-8021p {{ cls.match_vlan_8021p }}
+{% endif %}
+#
+{% endfor %}
+{% for cls in qos.classes %}
+traffic behavior TB_{{ cls.class_name }}
+{% if cls.queue == "pq" %}
+ queue pq
+{% else %}
+{% if cls.bandwidth_percent > 0 %}
+ queue wfq weight {{ cls.bandwidth_percent }}
+{% else %}
+ queue wfq
+{% endif %}
+{% endif %}
+{% if cls.cir > 0 %}
+ car cir {{ cls.cir }}{% if cls.pir > 0 %} pir {{ cls.pir }}{% endif %}
+
+{% endif %}
+ statistic enable
+#
+{% endfor %}
+traffic policy {{ qos.policy_name }}
+{% for cls in qos.classes %}
+ classifier TC_{{ cls.class_name }} behavior TB_{{ cls.class_name }}
+{% endfor %}
+#
+{% endif %}
+{% if qos.inbound_car_cir > 0 %}
+#---- 入方向全局限速 ----
+#
+traffic behavior TB_INBOUND_CAR
+ car cir {{ qos.inbound_car_cir }}{% if qos.inbound_car_pir > 0 %} pir {{ qos.inbound_car_pir }}{% endif %}
+
+traffic classifier TC_ALL_IN operator or
+ if-match any
+traffic policy P_INBOUND_CAR
+ classifier TC_ALL_IN behavior TB_INBOUND_CAR
+#
+{% endif %}
+{% if qos.outbound_car_cir > 0 %}
+#---- 出方向全局限速 ----
+#
+traffic behavior TB_OUTBOUND_CAR
+ car cir {{ qos.outbound_car_cir }}{% if qos.outbound_car_pir > 0 %} pir {{ qos.outbound_car_pir }}{% endif %}
+
+traffic classifier TC_ALL_OUT operator or
+ if-match any
+traffic policy P_OUTBOUND_CAR
+ classifier TC_ALL_OUT behavior TB_OUTBOUND_CAR
+#
+{% endif %}
+#---- QoS策略应用到接口 ----
+#
+{% for iface in qos.apply_interfaces %}
+interface {{ iface }}
+ traffic-policy {{ qos.policy_name }} outbound
+{% if qos.inbound_car_cir > 0 %}
+ traffic-policy P_INBOUND_CAR inbound
+{% endif %}
+#
+{% endfor %}

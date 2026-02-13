@@ -1,0 +1,48 @@
+#==============================================================================
+# Layer 4 - 业务配置 (L3VPN)
+#==============================================================================
+#
+{% for vpn in vpn_instances %}
+#---- VPN实例: {{ vpn.vpn_name }} ----
+#
+ip vpn-instance {{ vpn.vpn_name }}
+{% if vpn.description %}
+ description {{ vpn.description }}
+{% endif %}
+ route-distinguisher {{ vpn.rd }}
+{% if vpn.ipv4_family %}
+ ipv4-family
+  vpn-target {{ vpn.rt_export }} export-extcommunity
+  vpn-target {{ vpn.rt_import }} import-extcommunity
+{% endif %}
+{% if vpn.ipv6_family %}
+ ipv6-family
+  vpn-target {{ vpn.rt_export }} export-extcommunity
+  vpn-target {{ vpn.rt_import }} import-extcommunity
+{% endif %}
+#
+{% for ce in vpn.ce_interfaces %}
+interface {{ ce.name }}
+{% if ce.get("vlan_id") %}
+ vlan-type dot1q {{ ce.vlan_id }}
+{% endif %}
+ ip binding vpn-instance {{ vpn.vpn_name }}
+ ip address {{ ce.ip }} {{ ce.mask | to_dotted }}
+ undo shutdown
+#
+{% endfor %}
+{% if bgp and vpn.ipv4_family %}
+bgp {{ bgp.local_as }}
+ ipv4-family vpn-instance {{ vpn.vpn_name }}
+{% for ce in vpn.ce_interfaces %}
+{% if ce.get("ce_as") %}
+  peer {{ ce.ce_peer_ip }} as-number {{ ce.ce_as }}
+  import-route direct
+{% else %}
+  import-route direct
+  import-route static
+{% endif %}
+{% endfor %}
+#
+{% endif %}
+{% endfor %}

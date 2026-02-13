@@ -1,0 +1,71 @@
+#==============================================================================
+# Layer 2 - 接口配置
+#==============================================================================
+#
+#---- Loopback接口 ----
+#
+{% for lo in loopbacks %}
+interface LoopBack{{ lo.loopback_id }}
+{% if lo.description %}
+ description {{ lo.description }}
+{% endif %}
+ ip address {{ lo.ip_address }} {{ lo.mask | to_dotted }}
+{% if lo.isis_enable and isis %}
+ isis enable {{ isis.process_id }}
+ isis circuit-type {{ isis.level }}
+{% endif %}
+#
+{% endfor %}
+#---- Eth-Trunk接口 ----
+#
+{% for trunk in eth_trunks %}
+interface Eth-Trunk{{ trunk.trunk_id }}
+{% if trunk.description %}
+ description {{ trunk.description }}
+{% endif %}
+{% if trunk.mode == "lacp-static" %}
+ mode lacp-static
+{% endif %}
+ trunkport {{ trunk.member_interfaces | join(' ') }}
+{% if trunk.ip_address %}
+ undo shutdown
+ ip address {{ trunk.ip_address }} {{ trunk.mask | to_dotted }}
+{% endif %}
+{% if trunk.isis_enable and isis %}
+ isis enable {{ isis.process_id }}
+ isis circuit-type {{ isis.level }}
+{% if trunk.isis_cost > 0 %}
+ isis cost {{ trunk.isis_cost }}
+{% endif %}
+{% endif %}
+{% if trunk.bfd_enable %}
+ bfd min-tx-interval {{ trunk.bfd_min_tx }} min-rx-interval {{ trunk.bfd_min_rx }} detect-multiplier {{ trunk.bfd_multiplier }}
+{% endif %}
+#
+{% endfor %}
+#---- 物理接口 ----
+#
+{% for iface in interfaces %}
+interface {{ iface.name }}
+{% if iface.description %}
+ description {{ iface.description }}
+{% endif %}
+{% if iface.eth_trunk is not none %}
+ eth-trunk {{ iface.eth_trunk }}
+{% endif %}
+{% if iface.vlan_type == "dot1q" and iface.vlan_id %}
+ vlan-type dot1q {{ iface.vlan_id }}
+{% endif %}
+{% if iface.ip_address %}
+ ip address {{ iface.ip_address }} {{ iface.mask | to_dotted }}
+{% endif %}
+{% if iface.mtu > 0 %}
+ mtu {{ iface.mtu }}
+{% endif %}
+{% if iface.shutdown %}
+ shutdown
+{% else %}
+ undo shutdown
+{% endif %}
+#
+{% endfor %}
