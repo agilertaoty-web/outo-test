@@ -206,3 +206,61 @@ class TestValidateConfigRequest:
         }
         errors = validate_config_request(data)
         assert errors == []
+
+    def test_route_publish_index_must_be_positive(self, basic_params):
+        data = {
+            "scene": "route_publish",
+            "basic": basic_params,
+            "route_publish_scenario": {
+                "device_name": "PE1",
+                "prefix_list_name": "HBYD-5G-V4",
+                "enable_ip_prefix": True,
+                "prefix_entries": [{"index": 0, "ip": "211.137.62.235", "mask": 32}],
+            },
+        }
+        errors = validate_config_request(data)
+        assert any("index 必须大于0" in e for e in errors)
+
+    def test_route_publish_index_must_be_multiple_of_10(self, basic_params):
+        data = {
+            "scene": "route_publish",
+            "basic": basic_params,
+            "route_publish_scenario": {
+                "device_name": "PE1",
+                "prefix_list_name": "HBYD-5G-V4",
+                "enable_ip_prefix": True,
+                "prefix_entries": [{"index": 1101, "ip": "211.137.62.235", "mask": 32}],
+            },
+        }
+        errors = validate_config_request(data)
+        assert any("index 必须按10的步长递增" in e for e in errors)
+
+    def test_route_publish_ipv6_requires_prefix_list_name(self, basic_params):
+        data = {
+            "scene": "route_publish",
+            "basic": basic_params,
+            "route_publish_scenario": {
+                "device_name": "PE1",
+                "prefix_list_name": "",
+                "prefix_list_name_v6": "",
+                "enable_ip_prefix": True,
+                "prefix_entries": [{"index": 1100, "ip": "2409:8080::", "mask": 48}],
+            },
+        }
+        errors = validate_config_request(data)
+        assert any("IPv6前缀列表模块" in e for e in errors)
+
+    def test_route_publish_ipv6_allows_prefix_list_name_v6(self, basic_params):
+        data = {
+            "scene": "route_publish",
+            "basic": basic_params,
+            "route_publish_scenario": {
+                "device_name": "PE1",
+                "prefix_list_name": "",
+                "prefix_list_name_v6": "HBYD-5G-V6",
+                "enable_ip_prefix": True,
+                "prefix_entries": [{"index": 1100, "ip": "2409:8080::", "mask": 48}],
+            },
+        }
+        errors = validate_config_request(data)
+        assert errors == []
