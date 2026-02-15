@@ -1,5 +1,6 @@
 """配置生成器 - Jinja2模板渲染"""
 import os
+from typing import Union
 from jinja2 import Environment, FileSystemLoader
 from app.schemas import ConfigRequest
 from app.validator import ip_to_isis_net, mask_to_dotted, mask_to_wildcard, mask_to_prefix
@@ -95,7 +96,7 @@ def _prepare_context(req: ConfigRequest) -> dict:
     return ctx
 
 
-def generate_config(req: ConfigRequest) -> dict:
+def generate_config(req: Union[ConfigRequest, dict]) -> dict:
     """生成完整配置脚本
 
     返回:
@@ -109,6 +110,8 @@ def generate_config(req: ConfigRequest) -> dict:
             }
         }
     """
+    if isinstance(req, dict):
+        req = ConfigRequest(**req)
     env = _build_env()
     ctx = _prepare_context(req)
 
@@ -118,19 +121,22 @@ def generate_config(req: ConfigRequest) -> dict:
     if req.scene == "route_publish" and req.route_publish_scenario:
         template = env.get_template("route_publish_scenario.j2")
         sections["route_publish_scenario"] = template.render(**ctx)
-        return {"full_config": sections["route_publish_scenario"], "sections": sections}
+        full_config = sections["route_publish_scenario"]
+        return {"full_config": full_config, "config": full_config, "sections": sections}
 
     # 巡检场景：只生成巡检脚本
     if req.scene == "inspection" and req.inspection:
         template = env.get_template("inspection.j2")
         sections["inspection"] = template.render(**ctx)
-        return {"full_config": sections["inspection"], "sections": sections}
+        full_config = sections["inspection"]
+        return {"full_config": full_config, "config": full_config, "sections": sections}
 
     # 链路扩容场景：只生成扩容配置
     if req.scene == "link_expand" and req.link_expand and req.link_expand.items:
         template = env.get_template("link_expand.j2")
         sections["link_expand"] = template.render(**ctx)
-        return {"full_config": sections["link_expand"], "sections": sections}
+        full_config = sections["link_expand"]
+        return {"full_config": full_config, "config": full_config, "sections": sections}
 
     # 常规场景：分层生成
     template_map = {
@@ -161,5 +167,6 @@ def generate_config(req: ConfigRequest) -> dict:
 
     return {
         "full_config": full_config,
+        "config": full_config,
         "sections": sections,
     }
