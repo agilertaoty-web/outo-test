@@ -1,6 +1,8 @@
 #==============================================================================
 # 路由发布专用场景 - {{ route_publish_scenario.device_name }}
-# 场景类型: {{ route_publish_scenario.scenario_type }}
+# 场景标签: {{ route_publish_scenario.scenario_type }}
+# 引导判定: 前缀列表={{ route_publish_scenario.prefix_list_state }} | 路由来源={{ route_publish_scenario.route_source }} | BGP策略关联={{ route_publish_scenario.bgp_policy_status }}
+# 模块开关: ip_prefix={{ route_publish_scenario.enable_ip_prefix }} route_policy={{ route_publish_scenario.enable_route_policy }} import_route={{ route_publish_scenario.enable_import_route }} peer_policy={{ route_publish_scenario.enable_peer_route_policy }} network={{ route_publish_scenario.enable_network_publish }}
 {% if route_publish_scenario.ticket_number %}
 # 工单号: {{ route_publish_scenario.ticket_number }}
 {% endif %}
@@ -10,108 +12,208 @@
 # 设备型号: {{ route_publish_scenario.device_model }}
 #==============================================================================
 
+{% set rp_name = route_publish_scenario.route_policy_name %}
+{% if (not rp_name) and route_publish_scenario.prefix_list_name %}
+{% set rp_name = "RP_" ~ route_publish_scenario.prefix_list_name %}
+{% endif %}
+{% set ns = namespace(has_ipv6=false) %}
+{% for entry in route_publish_scenario.prefix_entries %}
+{% if entry.ip_version == "ipv6" %}
+{% set ns.has_ipv6 = true %}
+{% endif %}
+{% endfor %}
+{% set list_name_v6 = route_publish_scenario.prefix_list_name_v6 or route_publish_scenario.prefix_list_name %}
+
 {% if route_publish_scenario.check_route_conflict %}
 #==============================================================================
-# 第一步：配置前检查（防止路由冲突）
+# 第一步：配置前检查（防止冲突）
 #==============================================================================
-{% for entry in route_publish_scenario.prefix_entries %}
-#
-# 检查路由: {{ entry.ip }}/{{ entry.mask }}
-display ip routing-table {{ entry.ip }}
+# 1. 检查前缀列表是否存在
 {% if route_publish_scenario.prefix_list_name %}
-#
-# 检查现有IP前缀列表
 display ip ip-prefix {{ route_publish_scenario.prefix_list_name }}
 {% endif %}
-#
-{% endfor %}
-
-# 检查点说明：
-# ✓ 1. 确认路由表中是否已存在该地址
-# ✓ 2. 确认IP前缀列表是否已有相关配置
-# ✓ 3. 如发现冲突，请先协调解决后再继续配置
-#
+{% if ns.has_ipv6 and list_name_v6 %}
+display ip ipv6-prefix {{ list_name_v6 }}
 {% endif %}
-
-#==============================================================================
-# 第二步：配置命令
-#==============================================================================
 #
-{% if route_publish_scenario.prefix_list_name %}
+# 2. 检查目标前缀路由来源/冲突
 {% for entry in route_publish_scenario.prefix_entries %}
-# {{ entry.description if entry.description else "添加IP前缀列表条目" }}
-ip ip-prefix {{ route_publish_scenario.prefix_list_name }} index {{ entry.index }} permit {{ entry.ip }} {{ entry.mask }}
+{% if entry.ip_version == "ipv6" %}
+display ipv6 routing-table {{ entry.ip }} {{ entry.mask }} lon
+{% else %}
+display ip routing-table {{ entry.ip }}
+{% endif %}
 {% endfor %}
+#
+# 3. 检查BGP邻居策略绑定（若已提供邻居）
+{% if route_publish_scenario.bgp_neighbor_ip %}
+display bgp peer {{ route_publish_scenario.bgp_neighbor_ip }} verbose
 {% endif %}
 #
+{% endif %}
+
+#==============================================================================
+# 第二步：配置命令（按模块生成）
+#==============================================================================
+#
+{% if route_publish_scenario.enable_ip_prefix %}
+# [模块] IP前缀列表条目
+{% for entry in route_publish_scenario.prefix_entries %}
+{% if entry.ip_version == "ipv6" %}
+ip ipv6-prefix {{ list_name_v6 }} index {{ entry.index }} permit {{ entry.ip }} {{ entry.mask }}{% if entry.greater_equal %} greater-equal {{ entry.greater_equal }} less-equal {{ entry.less_equal }}{% endif %}
+{% else %}
+{% set list_name = route_publish_scenario.prefix_list_name %}
+ip ip-prefix {{ list_name }} index {{ entry.index }} permit {{ entry.ip }} {{ entry.mask }}{% if entry.greater_equal %} greater-equal {{ entry.greater_equal }} less-equal {{ entry.less_equal }}{% endif %}
+{% endif %}
+{% endfor %}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_acl and route_publish_scenario.acl_rules %}
+# [模块] ACL访问控制列表
+{% for acl in route_publish_scenario.acl_rules %}
+acl {{ acl.acl_number }}
+ rule {% if acl.rule_id %}{{ acl.rule_id }} {% endif %}{{ acl.action }} source {{ acl.source_ip }} {{ acl.source_wildcard }}
+{% endfor %}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_route_policy and rp_name and route_publish_scenario.prefix_list_name %}
+# [模块] 路由策略（引用IP前缀列表）
+route-policy {{ rp_name }} {{ route_publish_scenario.route_policy_mode }} node {{ route_publish_scenario.route_policy_node }}
+ if-match ip-prefix {{ route_publish_scenario.prefix_list_name }}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_import_route and rp_name %}
+# [模块] 路由引入（import-route）
+bgp {{ route_publish_scenario.bgp_as_number }}
+{% if route_publish_scenario.import_address_family == "vpnv4" %}
+ ipv4-family vpnv4
+{% elif route_publish_scenario.import_vpn_instance %}
+ ipv4-family vpn-instance {{ route_publish_scenario.import_vpn_instance }}
+{% else %}
+ ipv4-family unicast
+{% endif %}
+  import-route {{ route_publish_scenario.import_protocol }}{% if route_publish_scenario.import_process_id > 0 %} {{ route_publish_scenario.import_process_id }}{% endif %} route-policy {{ rp_name }}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_peer_route_policy and route_publish_scenario.bgp_neighbor_ip and rp_name %}
+# [模块] BGP邻居策略关联
+bgp {{ route_publish_scenario.bgp_as_number }}
+ peer {{ route_publish_scenario.bgp_neighbor_ip }} route-policy {{ rp_name }} {{ route_publish_scenario.bgp_policy_direction }}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_network_publish %}
+# [模块] Network精确发布
+bgp {{ route_publish_scenario.bgp_as_number }}
+{% if route_publish_scenario.network_vpn_instance %}
+ ipv4-family vpn-instance {{ route_publish_scenario.network_vpn_instance }}
+{% else %}
+ ipv4-family unicast
+{% endif %}
+{% for entry in route_publish_scenario.prefix_entries %}
+  network {{ entry.ip }} {{ entry.mask | to_dotted }}
+{% endfor %}
+#
+{% endif %}
 
 #==============================================================================
 # 第三步：配置后验证
 #==============================================================================
-#
 {% if route_publish_scenario.prefix_list_name %}
-# 1. 确认IP前缀列表配置
+# 验证前缀列表
 display ip ip-prefix {{ route_publish_scenario.prefix_list_name }}
 {% endif %}
-#
+{% if ns.has_ipv6 and list_name_v6 %}
+display ip ipv6-prefix {{ list_name_v6 }}
+{% endif %}
+{% if route_publish_scenario.enable_route_policy and rp_name %}
+# 验证策略是否存在
+display current-configuration | include route-policy {{ rp_name }}
+{% endif %}
+{% if route_publish_scenario.enable_peer_route_policy and route_publish_scenario.bgp_neighbor_ip %}
+# 验证邻居策略绑定
+display bgp peer {{ route_publish_scenario.bgp_neighbor_ip }} verbose
+{% endif %}
 {% if route_publish_scenario.check_bgp_publish %}
 {% for entry in route_publish_scenario.prefix_entries %}
-# 2. 确认BGP路由发布状态
 display bgp routing-table {{ entry.ip }}
 {% endfor %}
 {% endif %}
-#
 {% if route_publish_scenario.check_alarm %}
-# 3. 检查设备告警状态
 display alarm active
 {% endif %}
 #
 
-#==============================================================================
-# 验证检查点
-#==============================================================================
-# ✓ 1. 查看前后路由对比，确认地址无冲突
-# ✓ 2. 确认路由发布前通过查看路由，防止地址冲突
-# ✓ 3. 配置完成后验证：
-#      - 新路由是否发布成功且已发布
-#      - 设备是否无新增告警
-#      - BGP邻居状态是否正常
-#
-
 {% if route_publish_scenario.generate_rollback %}
 #==============================================================================
-# 第四步：回退脚本（如需回退，执行以下命令）
+# 第四步：回退脚本（如需回退）
 #==============================================================================
-#
-{% if route_publish_scenario.prefix_list_name %}
+{% if route_publish_scenario.enable_network_publish %}
+bgp {{ route_publish_scenario.bgp_as_number }}
+{% if route_publish_scenario.network_vpn_instance %}
+ ipv4-family vpn-instance {{ route_publish_scenario.network_vpn_instance }}
+{% else %}
+ ipv4-family unicast
+{% endif %}
 {% for entry in route_publish_scenario.prefix_entries %}
-# 删除IP前缀列表条目 {{ entry.index }}
-undo ip ip-prefix {{ route_publish_scenario.prefix_list_name }} index {{ entry.index }}
+  undo network {{ entry.ip }} {{ entry.mask | to_dotted }}
 {% endfor %}
-{% endif %}
-#
-# 验证回退结果
-{% if route_publish_scenario.prefix_list_name %}
-display ip ip-prefix {{ route_publish_scenario.prefix_list_name }}
-{% endif %}
 #
 {% endif %}
 
-#==============================================================================
-# 配置说明
-#==============================================================================
-# 本配置脚本由"数通承载网路由器脚本自动生成工具"生成
+{% if route_publish_scenario.enable_peer_route_policy and route_publish_scenario.bgp_neighbor_ip and rp_name %}
+bgp {{ route_publish_scenario.bgp_as_number }}
+ undo peer {{ route_publish_scenario.bgp_neighbor_ip }} route-policy {{ rp_name }} {{ route_publish_scenario.bgp_policy_direction }}
 #
-# 实施建议：
-# 1. 严格按照步骤顺序执行
-# 2. 每步执行后务必进行验证
-# 3. 发现异常立即停止，检查原因
-# 4. 保存配置前确认无告警
-# 5. 建议在业务低峰期执行
+{% endif %}
+
+{% if route_publish_scenario.enable_import_route and rp_name %}
+bgp {{ route_publish_scenario.bgp_as_number }}
+{% if route_publish_scenario.import_address_family == "vpnv4" %}
+ ipv4-family vpnv4
+{% elif route_publish_scenario.import_vpn_instance %}
+ ipv4-family vpn-instance {{ route_publish_scenario.import_vpn_instance }}
+{% else %}
+ ipv4-family unicast
+{% endif %}
+  undo import-route {{ route_publish_scenario.import_protocol }}{% if route_publish_scenario.import_process_id > 0 %} {{ route_publish_scenario.import_process_id }}{% endif %} route-policy {{ rp_name }}
 #
-# 注意事项：
-# ⚠️ 配置前务必执行检查命令，确认地址无冲突
-# ⚠️ 配置后验证路由发布状态
-# ⚠️ 保存配置前确认无告警
-# ⚠️ 准备好回退脚本，以防需要快速回退
+{% endif %}
+
+{% if route_publish_scenario.enable_route_policy and rp_name %}
+undo route-policy {{ rp_name }}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_ip_prefix %}
+{% for entry in route_publish_scenario.prefix_entries %}
+{% if entry.ip_version == "ipv6" %}
+undo ip ipv6-prefix {{ list_name_v6 }} index {{ entry.index }}
+{% else %}
+undo ip ip-prefix {{ route_publish_scenario.prefix_list_name }} index {{ entry.index }}
+{% endif %}
+{% endfor %}
+#
+{% endif %}
+
+{% if route_publish_scenario.enable_acl and route_publish_scenario.acl_rules %}
+# 回退ACL规则
+{% for acl in route_publish_scenario.acl_rules %}
+acl {{ acl.acl_number }}
+ {% if acl.rule_id %}undo rule {{ acl.rule_id }}{% else %}# 请先查询rule ID: display acl {{ acl.acl_number }}{% endif %}
+{% endfor %}
+#
+{% endif %}
+{% endif %}
+
+#==============================================================================
+# 说明
+#==============================================================================
+# 1. 推荐先执行预检命令，再执行配置命令
+# 2. 配置后按第三步逐项验证
+# 3. 发现异常立即停止并执行回退
 #==============================================================================
