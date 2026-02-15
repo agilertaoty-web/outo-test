@@ -254,12 +254,14 @@ Body: RoutePublishScenario
 POST /api/precheck/evaluate
 Body: RoutePublishValidationRequest
 ```
+说明：`evidence_text` 与 `config_log_text` 至少提供一项；若仅上传配置文件，将执行静态判定并输出智能建议。
 
 ### 后检评估（支持配置日志 + 命令回传）
 ```
 POST /api/postcheck/evaluate
 Body: RoutePublishValidationRequest
 ```
+说明：`evidence_text` 与 `config_log_text` 至少提供一项。
 
 ### 创建变更工单
 ```
@@ -457,6 +459,26 @@ Body:
 - 仅允许对 `FAIL` 步骤执行重试，自动记录 `pair_retry_audit`
 - 若失败步骤是后检且工单已到 `rollback_required`，解锁时自动回退到 `executed` 以支持再次后检
 - 前端执行台新增“解锁重试失败步骤”按钮，要求填写重试原因
+
+### 第 9 阶段：路由发布智能引导与模块化生成
+
+- 路由发布场景新增“智能引导问题”：
+  - 前缀列表状态（已有/新建）
+  - 路由来源（static/direct/isis/ospf/network）
+  - BGP策略关联（linked/unlinked/unknown）
+- 新增“配置模块开关”与对应表单：
+  - IP前缀条目
+  - Route-Policy
+  - Import-Route
+  - Peer Route-Policy
+  - Network 精确发布
+- 后端模板支持按模块组合生成，避免 `scenario_type` 仅标签无行为差异
+- 预检评估新增 `smart_recommendation`，可给出自动建议模块组合并在前端一键应用
+- 预检命令增强：当提供 BGP 邻居时自动加入 `display bgp peer <IP> verbose`
+- 优化执行顺序：支持“先预检再创建工单”，创建工单时可自动继承预检通过状态
+- 前缀索引号支持预检后自动分配：根据现网/配置日志提取已有 index，给出 `suggested_next_index`
+- 前缀索引规则收敛为生产规范：`index > 0` 且必须是 `10` 的倍数，自动分配按 10 步长累加
+- 前缀列表名称反查增强：支持从配置文件自动识别 `prefix_list_candidates` 与 `inferred_prefix_list_name`
 
 ### 健康检查
 ```

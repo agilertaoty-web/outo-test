@@ -7,6 +7,46 @@ from app.validator import ip_to_isis_net, mask_to_dotted, mask_to_wildcard, mask
 TEMPLATE_DIR = os.path.join(os.path.dirname(__file__), "templates", "ne40e")
 
 
+def _normalize_route_publish_scenario(scenario: dict) -> dict:
+    """根据智能引导问题补齐路由发布模块开关与默认字段"""
+    if not scenario:
+        return scenario
+
+    prefix_state = scenario.get("prefix_list_state", "existing")
+    route_source = scenario.get("route_source", "static")
+    bgp_policy_status = scenario.get("bgp_policy_status", "unknown")
+
+    # 若用户未显式勾选模块，则依据引导问题自动推导
+    explicit_switch_set = any(
+        bool(scenario.get(key))
+        for key in (
+            "enable_route_policy",
+            "enable_import_route",
+            "enable_peer_route_policy",
+            "enable_network_publish",
+        )
+    )
+    if not explicit_switch_set and prefix_state == "new":
+        scenario["enable_route_policy"] = True
+        if route_source in {"static", "direct", "isis", "ospf"}:
+            scenario["enable_import_route"] = True
+        if route_source == "network":
+            scenario["enable_network_publish"] = True
+        if bgp_policy_status == "unlinked":
+            scenario["enable_peer_route_policy"] = True
+
+    prefix_name = scenario.get("prefix_list_name", "").strip()
+    if not scenario.get("route_policy_name") and prefix_name:
+        scenario["route_policy_name"] = f"RP_{prefix_name}"
+
+    if not scenario.get("import_protocol"):
+        scenario["import_protocol"] = "static"
+    if route_source in {"static", "direct", "isis", "ospf"}:
+        scenario["import_protocol"] = route_source
+
+    return scenario
+
+
 def _build_env() -> Environment:
     env = Environment(
         loader=FileSystemLoader(TEMPLATE_DIR),
@@ -48,6 +88,9 @@ def _prepare_context(req: ConfigRequest) -> dict:
         ctx["mpls_transport"] = lo0_ip
     elif req.mpls:
         ctx["mpls_transport"] = req.mpls.ldp_transport_address
+
+    if req.scene == "route_publish" and req.route_publish_scenario:
+        ctx["route_publish_scenario"] = _normalize_route_publish_scenario(ctx.get("route_publish_scenario") or {})
 
     return ctx
 

@@ -1,6 +1,6 @@
 """数据模型定义 - 华为NE40E省干PE设备参数"""
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 import ipaddress
 
 
@@ -260,6 +260,9 @@ class RoutePublishPrefixEntry(BaseModel):
     index: int
     ip: str
     mask: int
+    ip_version: Literal["ipv4", "ipv6"] = "ipv4"  # 支持IPv4和IPv6
+    greater_equal: Optional[int] = None           # 支持掩码范围匹配
+    less_equal: Optional[int] = None
     description: str = ""
 
     @field_validator("ip")
@@ -270,10 +273,28 @@ class RoutePublishPrefixEntry(BaseModel):
 
     @field_validator("mask")
     @classmethod
-    def validate_mask(cls, v: int) -> int:
-        if 0 <= v <= 32:
+    def validate_mask(cls, v: int, info) -> int:
+        # 根据IP版本决定掩码范围
+        ip_val = info.data.get("ip", "")
+        try:
+            ip_obj = ipaddress.ip_address(ip_val)
+            max_mask = 128 if ip_obj.version == 6 else 32
+        except:
+            max_mask = 128  # 默认支持到IPv6
+
+        if 0 <= v <= max_mask:
             return v
-        raise ValueError("mask 必须在 0-32 范围内")
+        raise ValueError(f"mask 必须在 0-{max_mask} 范围内")
+
+    @model_validator(mode='after')
+    def auto_detect_ip_version(self) -> 'RoutePublishPrefixEntry':
+        """自动检测IP版本（在所有字段验证后执行）"""
+        try:
+            ip_obj = ipaddress.ip_address(self.ip)
+            self.ip_version = "ipv6" if ip_obj.version == 6 else "ipv4"
+        except:
+            pass
+        return self
 
 
 class InspectionParams(BaseModel):
@@ -292,14 +313,61 @@ class InspectionParams(BaseModel):
     check_log: bool = True               # 日志
 
 
+class AclRule(BaseModel):
+    """ACL规则配置"""
+    acl_number: int                        # ACL编号，如 2404
+    rule_id: Optional[int] = None          # 规则ID（可选，自动分配）
+    action: Literal["permit", "deny"] = "permit"
+    source_ip: str                         # 源IP地址
+    source_wildcard: str = "0.0.0.0"       # 源通配符掩码
+    description: str = ""
+
+    @field_validator("source_ip")
+    @classmethod
+    def validate_source_ip(cls, v: str) -> str:
+        if v:
+            ipaddress.ip_address(v)
+        return v
+
+
 class RoutePublishScenario(BaseModel):
     """路由发布专用场景参数"""
     scenario_type: str = "ip_prefix_add"  # ip_prefix_add / route_import / bgp_publish
     device_name: str                       # 设备名称
     device_model: str = "NE40E-X8"
+    # 智能引导问题
+    prefix_list_state: Literal["existing", "new"] = "existing"
+    route_source: Literal["static", "direct", "isis", "ospf", "network"] = "static"
+    bgp_policy_status: Literal["linked", "unlinked", "unknown"] = "unknown"
     # IP前缀列表配置
     prefix_list_name: str = ""             # 如 HBYD-5G-V4
+    prefix_list_name_v6: str = ""          # IPv6前缀列表名称，如 HBYD-5G-V6
+    vpn_instance_name: str = ""            # 仅用于前缀列表反查提示（可选）
     prefix_entries: list[RoutePublishPrefixEntry] = Field(default_factory=list)  # [{index, ip, mask, description}]
+    # ACL配置
+    acl_rules: list[AclRule] = Field(default_factory=list)  # ACL规则列表
+    enable_acl: bool = False               # 是否生成ACL配置
+    # 模块开关
+    enable_ip_prefix: bool = True
+    enable_route_policy: bool = False
+    enable_import_route: bool = False
+    enable_peer_route_policy: bool = False
+    enable_network_publish: bool = False
+    # 路由策略模块
+    route_policy_name: str = ""
+    route_policy_node: int = 10
+    route_policy_mode: Literal["permit", "deny"] = "permit"
+    # 路由引入模块
+    import_protocol: Literal["static", "direct", "isis", "ospf"] = "static"
+    import_process_id: int = 0
+    import_vpn_instance: str = ""
+    import_address_family: Literal["ipv4-unicast", "vpnv4"] = "ipv4-unicast"
+    # BGP 邻居策略模块
+    bgp_neighbor_ip: str = ""
+    bgp_policy_direction: Literal["export", "import"] = "export"
+    # network 精确发布模块
+    network_vpn_instance: str = ""
+    bgp_as_number: int = 65000
     # 验证选项
     check_route_conflict: bool = True      # 配置前检查路由冲突
     check_bgp_publish: bool = True         # 配置后验证BGP发布
@@ -310,6 +378,13 @@ class RoutePublishScenario(BaseModel):
     case_name: str = ""                    # 案例名称，如"5G双域APN路由发布"
     case_description: str = ""             # 案例描述
     ticket_number: str = ""                # 工单号，如"信息AI政企专网申请〔2025〕22号"
+
+    @field_validator("bgp_neighbor_ip")
+    @classmethod
+    def validate_bgp_neighbor_ip(cls, v: str) -> str:
+        if v:
+            ipaddress.ip_address(v)
+        return v
 
 
 class StaticCheckHints(BaseModel):
