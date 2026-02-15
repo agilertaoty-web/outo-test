@@ -28,13 +28,62 @@
           </el-form-item>
         </el-col>
         <el-col :span="8">
-          <el-form-item label="场景类型">
-            <el-select v-model="formData.scenario_type">
-              <el-option label="IP前缀列表添加" value="ip_prefix_add" />
-              <el-option label="路由引入/发布" value="route_import" />
-              <el-option label="BGP路由发布" value="bgp_publish" />
+          <el-form-item label="BGP本地AS号">
+            <el-input-number v-model="formData.bgp_as_number" :min="1" :max="4294967295" style="width: 100%;" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+      <el-row :gutter="20">
+        <el-col :span="8">
+          <el-form-item label="BGP邻居IP(可选)">
+            <el-input v-model="formData.bgp_neighbor_ip" placeholder="用于策略关联探测，如 10.0.0.1" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+    </el-form>
+
+    <h3 class="section-title">智能引导问题</h3>
+    <el-alert
+      v-if="!precheckResult?.smart_recommendation"
+      type="info"
+      :closable="false"
+      style="margin-bottom: 12px;"
+      title="请先完成预检，系统将自动给出引导答案；后续可手工覆盖。"
+    />
+    <el-form :model="formData" label-width="160px">
+      <el-row :gutter="20">
+        <el-col :span="12">
+          <el-form-item label="Q1 前缀列表状态">
+            <el-radio-group v-model="formData.prefix_list_state" :disabled="!precheckResult?.smart_recommendation">
+              <el-radio label="existing">已有前缀列表，仅添加条目</el-radio>
+              <el-radio label="new">需要新建前缀列表</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </el-col>
+        <el-col :span="12">
+          <el-form-item label="Q2 路由来源" v-if="formData.prefix_list_state === 'new'">
+            <el-select v-model="formData.route_source" :disabled="!precheckResult?.smart_recommendation">
+              <el-option label="静态路由引入" value="static" />
+              <el-option label="直连路由引入" value="direct" />
+              <el-option label="ISIS路由引入" value="isis" />
+              <el-option label="OSPF路由引入" value="ospf" />
+              <el-option label="本地精确宣告（network）" value="network" />
             </el-select>
           </el-form-item>
+        </el-col>
+      </el-row>
+      <el-row :gutter="20" v-if="formData.prefix_list_state === 'new'">
+        <el-col :span="12">
+          <el-form-item label="Q3 BGP策略关联" v-if="formData.route_source !== 'network'">
+            <el-radio-group v-model="formData.bgp_policy_status" :disabled="!precheckResult?.smart_recommendation">
+              <el-radio label="linked">邻居已关联策略</el-radio>
+              <el-radio label="unlinked">邻居未关联策略</el-radio>
+              <el-radio label="unknown">不确定（先探测）</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </el-col>
+        <el-col :span="12" style="display:flex; align-items:center;">
+          <el-button @click="applyGuidedDefaults" :disabled="!precheckResult?.smart_recommendation">按引导自动选择配置模块</el-button>
         </el-col>
       </el-row>
     </el-form>
@@ -73,14 +122,38 @@
             <el-input v-model="formData.prefix_list_name" placeholder="如：HBYD-5G-V4" />
           </el-form-item>
         </el-col>
+        <el-col :span="12">
+          <el-form-item label="IPv6前缀列表名称(可选)">
+            <el-input v-model="formData.prefix_list_name_v6" placeholder="如：HBYD-5G-V6（未填默认沿用IPv4名称）" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+      <el-row :gutter="20">
+        <el-col :span="12">
+          <el-form-item label="VPN实例名称(可选)">
+            <el-input v-model="formData.vpn_instance_name" placeholder="如：VPN_5G（用于反查前缀列表）" />
+          </el-form-item>
+        </el-col>
       </el-row>
     </el-form>
+
+    <el-card style="margin-bottom: 12px;">
+      <template #header>前缀列表名称查询方法（未给前缀名时）</template>
+      <ol class="cmd-list">
+        <li><code>display current-configuration | include {{ firstPrefixIp || '<业务IP>' }}</code></li>
+        <li><code>display current-configuration | include ip ip-prefix</code></li>
+        <li v-if="formData.prefix_list_name_v6 || hasIpv6Entry"><code>display current-configuration | include ip ipv6-prefix</code></li>
+        <li><code>display current-configuration | begin bgp</code></li>
+        <li v-if="formData.vpn_instance_name"><code>display current-configuration | begin ipv4-family vpn-instance {{ formData.vpn_instance_name }}</code></li>
+      </ol>
+      <div class="upload-tip">也可直接上传配置文件，系统会自动给出候选前缀列表名称。</div>
+    </el-card>
 
     <h4 style="margin: 15px 0 10px; color: #606266;">前缀条目</h4>
     <el-table :data="formData.prefix_entries" border size="small">
       <el-table-column label="索引号" width="100">
         <template #default="{ row }">
-          <el-input-number v-model="row.index" :min="1" :max="65535" size="small" controls-position="right" />
+          <el-input-number v-model="row.index" :min="0" :max="65535" size="small" controls-position="right" />
         </template>
       </el-table-column>
       <el-table-column label="IP地址" min-width="160">
@@ -105,6 +178,149 @@
       </el-table-column>
     </el-table>
     <el-button type="primary" link @click="addEntry" class="add-btn">+ 添加前缀条目</el-button>
+    <div class="validation-actions" style="margin-bottom: 12px;">
+      <el-button size="small" @click="applyRecommendedIndexes">按探测结果自动分配索引</el-button>
+      <span class="upload-tip">索引可先留 0，预检后按现网以 10 为步长自动递增分配。</span>
+    </div>
+
+    <h3 class="section-title">配置模块选择</h3>
+    <el-alert
+      v-if="!precheckResult?.smart_recommendation"
+      type="warning"
+      :closable="false"
+      style="margin-bottom: 12px;"
+      title="建议先预检并生成探测结论，再设置配置模块。"
+    />
+    <el-form :model="formData" label-width="200px">
+      <el-row :gutter="20">
+        <el-col :span="8">
+          <el-form-item label="IP前缀条目">
+            <el-switch v-model="formData.enable_ip_prefix" :disabled="!precheckResult?.smart_recommendation" />
+          </el-form-item>
+        </el-col>
+        <el-col :span="8">
+          <el-form-item label="路由策略(route-policy)">
+            <el-switch v-model="formData.enable_route_policy" :disabled="!precheckResult?.smart_recommendation" />
+          </el-form-item>
+        </el-col>
+        <el-col :span="8">
+          <el-form-item label="路由引入(import-route)">
+            <el-switch v-model="formData.enable_import_route" :disabled="!precheckResult?.smart_recommendation" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+      <el-row :gutter="20">
+        <el-col :span="8">
+          <el-form-item label="邻居策略绑定(peer)">
+            <el-switch v-model="formData.enable_peer_route_policy" :disabled="!precheckResult?.smart_recommendation" />
+          </el-form-item>
+        </el-col>
+        <el-col :span="8">
+          <el-form-item label="Network精确发布">
+            <el-switch v-model="formData.enable_network_publish" :disabled="!precheckResult?.smart_recommendation" />
+          </el-form-item>
+        </el-col>
+      </el-row>
+    </el-form>
+
+    <el-card v-if="formData.enable_route_policy" style="margin-bottom: 12px;">
+      <template #header>路由策略模块</template>
+      <el-form :model="formData" label-width="180px">
+        <el-row :gutter="20">
+          <el-col :span="8">
+            <el-form-item label="策略名称">
+              <el-input v-model="formData.route_policy_name" placeholder="如 RP_5G_EXPORT" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="Node序号">
+              <el-input-number v-model="formData.route_policy_node" :min="1" :max="65535" style="width: 100%;" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="匹配模式">
+              <el-select v-model="formData.route_policy_mode">
+                <el-option label="permit" value="permit" />
+                <el-option label="deny" value="deny" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+    </el-card>
+
+    <el-card v-if="formData.enable_import_route" style="margin-bottom: 12px;">
+      <template #header>路由引入模块（import-route）</template>
+      <el-form :model="formData" label-width="180px">
+        <el-row :gutter="20">
+          <el-col :span="8">
+            <el-form-item label="引入协议">
+              <el-select v-model="formData.import_protocol">
+                <el-option label="static" value="static" />
+                <el-option label="direct" value="direct" />
+                <el-option label="isis" value="isis" />
+                <el-option label="ospf" value="ospf" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="地址族">
+              <el-select v-model="formData.import_address_family">
+                <el-option label="ipv4-unicast" value="ipv4-unicast" />
+                <el-option label="vpnv4" value="vpnv4" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+          <el-col :span="8">
+            <el-form-item label="VPN实例(可选)">
+              <el-input v-model="formData.import_vpn_instance" placeholder="如 VPN_5G" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+        <el-row :gutter="20">
+          <el-col :span="8">
+            <el-form-item label="进程号(可选)">
+              <el-input-number v-model="formData.import_process_id" :min="0" :max="65535" style="width: 100%;" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+    </el-card>
+
+    <el-card v-if="formData.enable_peer_route_policy" style="margin-bottom: 12px;">
+      <template #header>BGP邻居策略绑定模块</template>
+      <el-form :model="formData" label-width="180px">
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="邻居IP" required>
+              <el-input v-model="formData.bgp_neighbor_ip" placeholder="如 10.0.0.1" />
+            </el-form-item>
+          </el-col>
+          <el-col :span="12">
+            <el-form-item label="方向">
+              <el-select v-model="formData.bgp_policy_direction">
+                <el-option label="export" value="export" />
+                <el-option label="import" value="import" />
+              </el-select>
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+    </el-card>
+
+    <el-card v-if="formData.enable_network_publish" style="margin-bottom: 12px;">
+      <template #header>Network精确发布模块</template>
+      <el-form :model="formData" label-width="180px">
+        <el-row :gutter="20">
+          <el-col :span="12">
+            <el-form-item label="VPN实例(可选)">
+              <el-input v-model="formData.network_vpn_instance" placeholder="如 VPN_5G" />
+            </el-form-item>
+          </el-col>
+        </el-row>
+      </el-form>
+      <el-alert type="info" :closable="false" title="network 发布网段自动取自“前缀条目”，无需重复填写。" />
+    </el-card>
 
     <!-- 验证选项 -->
     <h3 class="section-title">验证选项</h3>
@@ -135,7 +351,7 @@
       </el-row>
     </el-form>
 
-    <h3 class="section-title">校验中心（推荐先预检）</h3>
+    <h3 class="section-title">校验中心（建议流程：预检 -> 创建工单 -> 生成脚本）</h3>
     <el-alert
       v-if="ticket"
       :title="`工单 #${ticket.id} | 当前状态: ${ticket.state}`"
@@ -144,7 +360,7 @@
       style="margin-bottom: 12px;"
     />
     <div class="validation-actions" style="margin-bottom: 16px;">
-      <el-button @click="createTicket" :loading="ticketCreating">创建工单</el-button>
+      <el-button @click="createTicket" :loading="ticketCreating">创建工单（预检后）</el-button>
       <el-button @click="refreshTicket" :disabled="!ticketId" :loading="ticketRefreshing">刷新工单状态</el-button>
       <el-button @click="markExecuted" :disabled="!canMarkExecuted" :loading="ticketTransitioning">标记已执行</el-button>
       <el-button @click="markRolledBack" :disabled="!canMarkRolledBack" :loading="ticketTransitioning">标记已回滚</el-button>
@@ -165,6 +381,28 @@
           style="margin-bottom: 12px;"
         />
 
+        <el-card v-if="precheckResult?.smart_recommendation" style="margin-bottom: 12px;">
+          <template #header>
+            探测结论（自动建议）
+          </template>
+          <p>推断前缀列表：{{ precheckResult.smart_recommendation.inferred_prefix_list_name || '未唯一识别' }}</p>
+          <p v-if="precheckResult.smart_recommendation.prefix_list_candidates?.length">
+            候选前缀列表：{{ precheckResult.smart_recommendation.prefix_list_candidates.join(', ') }}
+          </p>
+          <p>前缀列表状态：{{ precheckResult.smart_recommendation.prefix_list_state }}</p>
+          <p>路由来源：{{ precheckResult.smart_recommendation.route_source }}</p>
+          <p>BGP策略关联：{{ precheckResult.smart_recommendation.bgp_policy_status }}</p>
+          <p>现网索引：{{ (precheckResult.smart_recommendation.existing_indices || []).join(', ') || '无' }}</p>
+          <p>建议新索引起点：{{ precheckResult.smart_recommendation.suggested_next_index }}</p>
+          <p>建议：{{ precheckResult.smart_recommendation.summary }}</p>
+          <el-button size="small" type="primary" @click="applyRecommendation(precheckResult.smart_recommendation)">
+            一键应用建议到模块开关
+          </el-button>
+          <el-button size="small" @click="applyRecommendedIndexes" style="margin-left: 8px;">
+            一键分配前缀索引
+          </el-button>
+        </el-card>
+
         <el-form label-width="180px">
           <el-form-item label="预检命令清单">
             <div class="cmd-box">
@@ -174,7 +412,7 @@
               </ol>
             </div>
           </el-form-item>
-          <el-form-item label="命令回传文本" required>
+          <el-form-item label="命令回传文本(选填)">
             <div class="upload-bar">
               <el-button size="small" @click="triggerPreEvidenceFile">导入命令回传文件</el-button>
               <span class="upload-tip">支持 .txt/.log/.md</span>
@@ -250,7 +488,7 @@
         </div>
 
         <el-form label-width="180px" style="margin-top: 12px;">
-          <el-form-item label="后检命令回传文本" required>
+          <el-form-item label="后检命令回传文本(选填)">
             <div class="upload-bar">
               <el-button size="small" @click="triggerPostEvidenceFile">导入后检回传文件</el-button>
               <span class="upload-tip">支持 .txt/.log/.md</span>
@@ -528,7 +766,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
   completePairBundleStep,
@@ -586,20 +824,44 @@ const formData = reactive({
   device_name: '',
   device_model: 'NE40E-X8',
   scenario_type: 'ip_prefix_add',
+  bgp_as_number: 65000,
+  // 智能引导
+  prefix_list_state: 'existing',
+  route_source: 'static',
+  bgp_policy_status: 'unknown',
   // 案例信息
   case_name: '',
   case_description: '',
   ticket_number: '',
   // IP前缀列表
   prefix_list_name: '',
+  prefix_list_name_v6: '',
+  vpn_instance_name: '',
   prefix_entries: [
-    { index: 1100, ip: '', mask: 32, description: '' }
+    { index: 0, ip: '', mask: 32, description: '' }
   ],
   // 验证选项
   check_route_conflict: true,
   check_bgp_publish: true,
   check_alarm: true,
   generate_rollback: true,
+  // 模块开关
+  enable_ip_prefix: true,
+  enable_route_policy: false,
+  enable_import_route: false,
+  enable_peer_route_policy: false,
+  enable_network_publish: false,
+  // 模块参数
+  route_policy_name: '',
+  route_policy_node: 10,
+  route_policy_mode: 'permit',
+  import_protocol: 'static',
+  import_process_id: 0,
+  import_vpn_instance: '',
+  import_address_family: 'ipv4-unicast',
+  bgp_neighbor_ip: '',
+  bgp_policy_direction: 'export',
+  network_vpn_instance: '',
 })
 
 const precheckInput = reactive({
@@ -629,6 +891,10 @@ const lineCount = computed(() => {
   if (!result.value) return 0
   return result.value.full_config.split('\n').length
 })
+const firstPrefixIp = computed(() => formData.prefix_entries?.[0]?.ip || '')
+const hasIpv6Entry = computed(() =>
+  (formData.prefix_entries || []).some((entry) => String(entry.ip || '').includes(':'))
+)
 
 const canMarkExecuted = computed(() => ticket.value?.state === 'generated')
 const canMarkRolledBack = computed(() => ticket.value?.state === 'rollback_required')
@@ -683,11 +949,8 @@ function formatPairStepStatus(status) {
 }
 
 function addEntry() {
-  const maxIndex = formData.prefix_entries.length > 0
-    ? Math.max(...formData.prefix_entries.map(e => e.index))
-    : 1100
   formData.prefix_entries.push({
-    index: maxIndex + 10,
+    index: 0,
     ip: '',
     mask: 32,
     description: ''
@@ -779,13 +1042,165 @@ async function onPostConfigFileChange(event) {
   }
 }
 
+function routeSourceToScenarioType(routeSource) {
+  if (routeSource === 'network') return 'bgp_publish'
+  if (routeSource === 'static' || routeSource === 'direct' || routeSource === 'isis' || routeSource === 'ospf') {
+    return 'route_import'
+  }
+  return 'ip_prefix_add'
+}
+
+function suggestRoutePolicyName(prefixName) {
+  if (!prefixName) return ''
+  return `RP_${prefixName}`
+}
+
+function applyRecommendedIndexes(silent = false) {
+  const rec = precheckResult.value?.smart_recommendation || {}
+  const step = Number(rec.index_step) > 0 ? Number(rec.index_step) : 10
+  let cursor = Number(rec.suggested_next_index) > 0 ? Number(rec.suggested_next_index) : 1100
+  const isValidIndex = (idx) => Number.isInteger(idx) && idx > 0 && idx % step === 0
+  const used = new Set(
+    formData.prefix_entries
+      .map((entry) => Number(entry.index))
+      .filter((index) => isValidIndex(index))
+  )
+
+  for (const entry of formData.prefix_entries) {
+    const idx = Number(entry.index)
+    if (isValidIndex(idx)) continue
+    while (used.has(cursor)) {
+      cursor += step
+    }
+    entry.index = cursor
+    used.add(cursor)
+    cursor += step
+  }
+  if (!silent) {
+    ElMessage.success('已按探测结果自动分配索引')
+  }
+}
+
+function ensurePrefixIndexes() {
+  const hasInvalid = formData.prefix_entries.some((entry) => {
+    const idx = Number(entry.index)
+    return !Number.isInteger(idx) || idx <= 0 || idx % 10 !== 0
+  })
+  if (!hasInvalid) return true
+  if (precheckResult.value?.smart_recommendation) {
+    applyRecommendedIndexes()
+    const stillInvalid = formData.prefix_entries.some((entry) => {
+      const idx = Number(entry.index)
+      return !Number.isInteger(idx) || idx <= 0 || idx % 10 !== 0
+    })
+    if (!stillInvalid) return true
+  }
+  ElMessage.warning('前缀索引号必须为10的倍数，请先预检后自动分配或手工按10步长填写')
+  return false
+}
+
+function applyGuidedDefaults() {
+  formData.enable_ip_prefix = true
+  if (formData.prefix_list_state === 'existing') {
+    formData.enable_route_policy = false
+    formData.enable_import_route = false
+    formData.enable_peer_route_policy = false
+    formData.enable_network_publish = false
+    formData.scenario_type = 'ip_prefix_add'
+    return
+  }
+
+  formData.enable_route_policy = true
+  if (formData.route_source === 'network') {
+    formData.enable_import_route = false
+    formData.enable_network_publish = true
+    formData.enable_peer_route_policy = false
+  } else {
+    formData.enable_import_route = true
+    formData.enable_network_publish = false
+    formData.enable_peer_route_policy = formData.bgp_policy_status === 'unlinked'
+    formData.import_protocol = formData.route_source
+  }
+  formData.scenario_type = routeSourceToScenarioType(formData.route_source)
+  if (!formData.route_policy_name && formData.prefix_list_name) {
+    formData.route_policy_name = suggestRoutePolicyName(formData.prefix_list_name)
+  }
+}
+
+function applyRecommendation(rec) {
+  if (!rec) return
+  if (!formData.prefix_list_name && rec.inferred_prefix_list_name) {
+    formData.prefix_list_name = rec.inferred_prefix_list_name
+  }
+  if (rec.prefix_list_state && rec.prefix_list_state !== 'unknown') {
+    formData.prefix_list_state = rec.prefix_list_state
+  }
+  if (rec.route_source && rec.route_source !== 'unknown') {
+    formData.route_source = rec.route_source
+  }
+  if (rec.bgp_policy_status && rec.bgp_policy_status !== 'unknown') {
+    formData.bgp_policy_status = rec.bgp_policy_status
+  }
+  const modules = rec.recommended_modules || {}
+  formData.enable_ip_prefix = modules.enable_ip_prefix !== false
+  formData.enable_route_policy = Boolean(modules.enable_route_policy)
+  formData.enable_import_route = Boolean(modules.enable_import_route)
+  formData.enable_peer_route_policy = Boolean(modules.enable_peer_route_policy)
+  formData.enable_network_publish = Boolean(modules.enable_network_publish)
+  formData.scenario_type = routeSourceToScenarioType(formData.route_source)
+  applyRecommendedIndexes(true)
+  ElMessage.success('已应用智能建议，请确认后生成脚本')
+}
+
+watch(
+  () => formData.prefix_list_name,
+  (value) => {
+    if (value && !formData.route_policy_name) {
+      formData.route_policy_name = suggestRoutePolicyName(value)
+    }
+  }
+)
+
+watch(
+  () => [formData.prefix_list_state, formData.route_source, formData.bgp_policy_status],
+  () => {
+    if (formData.prefix_list_state === 'new' && !formData.route_policy_name && formData.prefix_list_name) {
+      formData.route_policy_name = suggestRoutePolicyName(formData.prefix_list_name)
+    }
+  }
+)
+
 function buildScenarioPayload() {
+  const scenarioType = formData.prefix_list_state === 'existing'
+    ? 'ip_prefix_add'
+    : routeSourceToScenarioType(formData.route_source)
   return {
-    scenario_type: formData.scenario_type,
+    scenario_type: scenarioType,
     device_name: formData.device_name,
     device_model: formData.device_model,
+    prefix_list_state: formData.prefix_list_state,
+    route_source: formData.route_source,
+    bgp_policy_status: formData.bgp_policy_status,
     prefix_list_name: formData.prefix_list_name,
+    prefix_list_name_v6: formData.prefix_list_name_v6,
+    vpn_instance_name: formData.vpn_instance_name,
     prefix_entries: formData.prefix_entries,
+    enable_ip_prefix: formData.enable_ip_prefix,
+    enable_route_policy: formData.enable_route_policy,
+    enable_import_route: formData.enable_import_route,
+    enable_peer_route_policy: formData.enable_peer_route_policy,
+    enable_network_publish: formData.enable_network_publish,
+    route_policy_name: formData.route_policy_name,
+    route_policy_node: formData.route_policy_node,
+    route_policy_mode: formData.route_policy_mode,
+    import_protocol: formData.import_protocol,
+    import_process_id: formData.import_process_id,
+    import_vpn_instance: formData.import_vpn_instance,
+    import_address_family: formData.import_address_family,
+    bgp_neighbor_ip: formData.bgp_neighbor_ip,
+    bgp_policy_direction: formData.bgp_policy_direction,
+    network_vpn_instance: formData.network_vpn_instance,
+    bgp_as_number: formData.bgp_as_number,
     check_route_conflict: formData.check_route_conflict,
     check_bgp_publish: formData.check_bgp_publish,
     check_alarm: formData.check_alarm,
@@ -897,10 +1312,11 @@ function buildEvidenceArchive(phase) {
 }
 
 async function createTicket() {
-  if (!formData.device_name || !formData.prefix_list_name || formData.prefix_entries.length === 0) {
+  if (!formData.device_name || (!formData.prefix_list_name && !formData.prefix_list_name_v6) || formData.prefix_entries.length === 0) {
     ElMessage.warning('请先完善设备名、前缀列表和前缀条目后再创建工单')
     return
   }
+  if (!ensurePrefixIndexes()) return
   ticketCreating.value = true
   try {
     const res = await createChangeTicket({
@@ -910,6 +1326,14 @@ async function createTicket() {
     ticket.value = res.data
     ticketId.value = res.data.id
     ElMessage.success(`工单创建成功: #${res.data.id}`)
+
+    if (precheckResult.value?.overall_status === 'PASS' && precheckInput.evidence_text.trim()) {
+      const moved = await transitionTicket('pass_precheck', {
+        precheck_result: precheckResult.value,
+        precheck_evidence: buildEvidenceArchive('precheck'),
+      })
+      if (moved) ElMessage.success('已继承预检结果，工单状态进入 precheck_pass')
+    }
   } catch (err) {
     ElMessage.error('创建工单失败: ' + (err.message || '未知错误'))
   } finally {
@@ -998,12 +1422,8 @@ async function loadPostcheckCommands() {
 }
 
 async function runPrecheck() {
-  if (!ticketId.value) {
-    ElMessage.warning('请先创建工单')
-    return
-  }
-  if (!precheckInput.evidence_text.trim()) {
-    ElMessage.warning('请先粘贴命令回传文本')
+  if (!precheckInput.evidence_text.trim() && !precheckInput.config_log_text.trim()) {
+    ElMessage.warning('请至少提供命令回传文本或配置/日志文本其中一项')
     return
   }
   prechecking.value = true
@@ -1011,11 +1431,15 @@ async function runPrecheck() {
     const res = await evaluatePrecheck(buildValidationPayload('precheck'))
     precheckResult.value = res.data
     if (res.data.overall_status === 'PASS') {
-      const moved = await transitionTicket('pass_precheck', {
-        precheck_result: res.data,
-        precheck_evidence: buildEvidenceArchive('precheck'),
-      })
-      if (moved) ElMessage.success('预检通过，工单已进入 precheck_pass')
+      if (ticketId.value) {
+        const moved = await transitionTicket('pass_precheck', {
+          precheck_result: res.data,
+          precheck_evidence: buildEvidenceArchive('precheck'),
+        })
+        if (moved) ElMessage.success('预检通过，工单已进入 precheck_pass')
+      } else {
+        ElMessage.success('预检通过，请创建工单后继续生成脚本')
+      }
     } else {
       ElMessage.warning(`预检未通过: ${res.data.overall_status}`)
     }
@@ -1031,8 +1455,8 @@ async function runPostcheck() {
     ElMessage.warning('请先创建工单')
     return
   }
-  if (!postcheckInput.evidence_text.trim()) {
-    ElMessage.warning('请先填写后检命令回传文本')
+  if (!postcheckInput.evidence_text.trim() && !postcheckInput.config_log_text.trim()) {
+    ElMessage.warning('请至少提供后检命令回传文本或发布后配置文本其中一项')
     return
   }
   postchecking.value = true
@@ -1071,7 +1495,7 @@ async function handleGenerate() {
     ElMessage.warning('请填写设备名称')
     return
   }
-  if (!formData.prefix_list_name) {
+  if (!formData.prefix_list_name && !formData.prefix_list_name_v6) {
     ElMessage.warning('请填写前缀列表名称')
     return
   }
@@ -1079,6 +1503,7 @@ async function handleGenerate() {
     ElMessage.warning('请至少添加一个前缀条目')
     return
   }
+  if (!ensurePrefixIndexes()) return
   if (ticket.value?.state !== 'precheck_pass') {
     ElMessage.warning('工单未通过预检，请先完成预检并进入 precheck_pass')
     return
@@ -1120,7 +1545,7 @@ async function buildPairBundle() {
     ElMessage.warning('主设备与备设备名称不能相同')
     return
   }
-  if (!formData.prefix_list_name || formData.prefix_entries.length === 0) {
+  if ((!formData.prefix_list_name && !formData.prefix_list_name_v6) || formData.prefix_entries.length === 0) {
     ElMessage.warning('请先完善前缀列表信息')
     return
   }
@@ -1143,7 +1568,7 @@ async function createPairTicket() {
     ElMessage.warning('请先填写主备设备信息')
     return
   }
-  if (!formData.prefix_list_name || formData.prefix_entries.length === 0) {
+  if ((!formData.prefix_list_name && !formData.prefix_list_name_v6) || formData.prefix_entries.length === 0) {
     ElMessage.warning('请先完善前缀列表信息')
     return
   }
